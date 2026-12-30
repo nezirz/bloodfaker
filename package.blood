@@ -1,0 +1,6 @@
+Package {
+    name: "bloodfaker"
+    version: "0.2.0"
+    entry: "bloodfaker.main"
+    deps: []
+}

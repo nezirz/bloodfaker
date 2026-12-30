@@ -1,0 +1,38 @@
+namespace bloodfaker
+
+test "localized and repeatable" {
+    let d = dataset(true)
+    assert value(d,"name",1,42) == "Amila Kovačević"
+    assert value(d,"email",1,42) != value(d,"email",2,42)
+    assert value(d,"country",3,0) == "Bosnia and Herzegovina"
+}
+
+test "custom columns" {
+    let o = Options {}
+    assert parse(["generate","people","--fields","key:id,label:name"],mut o) == ""
+    assert o.names[0] == "key"
+    assert o.fields[1] == "name"
+}
+
+test "stable typed values" {
+    let d = dataset(false)
+    assert value(d,"uuid",1,42) != value(d,"uuid",2,42)
+    assert value(d,"uuid",1,42).len() == 36
+    assert value(d,"date",99,42).len() == 10
+    assert d.first.len() == 64
+    assert d.last.len() == 64
+}
+
+test "missing foreign key target" {
+    let jobs: Vec<Options> = []
+    let src = "create_table \"posts\" do |t|\n  t.bigint \"user_id\"\nend\nadd_foreign_key \"posts\", \"users\""
+    assert !plan(src,Options {},mut jobs).is_empty()
+}
+
+test "declared child before parent" {
+    let jobs: Vec<Options> = []
+    let src = "create_table \"posts\" do |t|\n  t.bigint \"user_id\"\nend\ncreate_table \"users\" do |t|\nend\nadd_foreign_key \"posts\", \"users\""
+    assert plan(src,Options {},mut jobs).is_empty()
+    assert jobs[0].table == "users"
+    assert jobs[1].fields[1] == "link"
+}

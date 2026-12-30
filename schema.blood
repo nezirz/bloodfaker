@@ -1,0 +1,190 @@
+namespace bloodfaker
+
+fn providers() -> Vec<str> {
+    "id first_name last_name name email city country company age product sku price_cents username domain url slug address date datetime boolean integer decimal uuid".split(" ")
+}
+
+struct Table {
+    job: Options,
+    parents: Map<str,str> = Map.new(),
+    indexes: Vec<Vec<str>> = []
+}
+
+fn provider(kind: str, col: str) -> str {
+    match kind {
+        "string" | "text" | "citext" => {
+            if col == "full_name" { return "name" }
+            if col == "title" { return "product" }
+            if col == "website" { return "url" }
+            if "first_name last_name name email city country company product sku username domain url slug address uuid".split(" ").contains(col) { return col.clone() }
+            "label"
+        },
+        "bigint" | "integer" => if col == "age" || col == "price_cents" { col.clone() } else { "integer" },
+        "boolean" | "uuid" | "date" | "datetime" => kind.clone(),
+        "timestamp" | "timestamptz" => "datetime",
+        "decimal" | "float" => "decimal",
+        "json" | "jsonb" => "object",
+        _ => "",
+    }
+}
+
+fn singular(name: str) -> str {
+    if name.ends_with("ies") { return "${name[0..name.len()-3]}y" }
+    if name.ends_with("s") { return name[0..name.len()-1].clone() }
+    name.clone()
+}
+
+fn quoted(line: str) -> Vec<str> {
+    let parts = line.replace("'","\"").split("\"")
+    let result: Vec<str> = []
+    let i = 1u64
+    while i+1 < parts.len() { result.push(parts[i].clone()); i += 2 }
+    result
+}
+
+fn read_tables(source: str, base: Options, mut tables: Vec<Table>) -> str {
+    let active = false
+    let seen: Set<str> = Set.new()
+    for raw in source.lines() {
+        let line = raw.trim()
+        if line.is_empty() || line.starts_with("#") { continue }
+        let q = quoted(line)
+        if line.starts_with("add_index ") || line.starts_with("add_check_constraint ") || line.starts_with("add_column ") {
+            return "Unsupported standalone declaration: $line"
+        }
+        if line.starts_with("create_table ") {
+            if active || q.is_empty() || !identifier(q[0]) || seen.contains(q[0]) || !line.ends_with("|t|") ||
+                line.contains("primary_key:") || (line.contains("id:") && !line.contains("id: false") && !line.contains("id: :bigint") && !line.contains("id: :integer")) {
+                return "Unsupported or duplicate table: $line"
+            }
+            let job = Options { table: q[0].clone(), format: "sql", locale: base.locale.clone(),
+                count: base.sizes.lookup(q[0]) ?? base.count, seed: base.seed, threads: base.threads }
+            if !line.contains("id: false") { job.names.push("id"); job.fields.push("id") }
+            seen.insert(q[0].clone())
+            tables.push(Table { job: move job })
+            active = true
+        } else if active {
+            let k = tables.len()-1
+            if line == "end" { active = false; continue }
+            if !line.starts_with("t.") || line.contains("array: true") { return "Unsupported declaration: $line" }
+            let kind = line[2..line.len()].clone().split(" ")[0].clone()
+            if kind == "index" {
+                if line.contains("unique: true") {
+                    let cols = quoted(line.split("]")[0])
+                    if cols.is_empty() || !line.contains("[") { return "Unsupported index: $line" }
+                    tables[k].indexes.push(cols)
+                }
+                continue
+            }
+            if kind == "timestamps" {
+                for col in ["created_at","updated_at"] {
+                    tables[k].job.names.push(col.clone())
+                    tables[k].job.fields.push("datetime")
+                }
+                continue
+            }
+            if q.is_empty() || !identifier(q[0]) || tables[k].job.names.contains(q[0]) { return "Invalid column: $line" }
+            let field = provider(kind,q[0])
+            if field.is_empty() { return "Unsupported column: $line" }
+            tables[k].job.names.push(q[0].clone())
+            tables[k].job.fields.push(field)
+        }
+    }
+    if active || tables.is_empty() { return "Expected complete Rails create_table blocks" }
+    if seen.len() < base.sizes.len() { return "Unknown table in --size" }
+    let found = 0u64
+    for t in tables { if base.sizes.contains(t.job.table) { found += 1 } }
+    if found != base.sizes.len() { return "Unknown table in --size" }
+    for raw in source.lines() {
+        let line = raw.trim()
+        if !line.starts_with("add_foreign_key ") { continue }
+        let q = quoted(line)
+        if q.len() < 2 || !seen.contains(q[0]) || !seen.contains(q[1]) || line.contains("primary_key:") {
+            return "Unsupported foreign key: $line"
+        }
+        let col = "${singular(q[1])}_id"
+        if line.contains("column:") {
+            let parts = quoted(line.split("column:")[1])
+            if parts.is_empty() { return "Expected quoted column: $line" }
+            col = parts[0].clone()
+        }
+        for k in 0..tables.len() {
+            if tables[k].job.table == q[0] {
+                if !tables[k].job.names.contains(col) || tables[k].parents.contains(col) { return "Invalid foreign key: $line" }
+                tables[k].parents.insert(col.clone(),q[1].clone())
+            }
+            if tables[k].job.table == q[1] && !tables[k].job.names.contains("id") { return "Missing parent ID: $line" }
+        }
+    }
+    ""
+}
+
+// Guarantee uniqueness through one injective component, or reject the index.
+fn ensure_unique(mut job: Options, cols: Vec<str>) -> bool {
+    for col in cols { if !job.names.contains(col) { return false } }
+    for col in cols {
+        for j in 0..job.names.len() {
+            if job.names[j] != col { continue }
+            let field = job.fields[j].clone()
+            if field == "link" {
+                if (job.refs.lookup(col) ?? 0u64) >= job.count && (job.strides.lookup(col) ?? 1u64) == 1 { job.strides.insert(col.clone(),1); return true }
+                continue
+            }
+            if "id email slug username sku uuid label url domain".split(" ").contains(field) { return true }
+            if field == "integer" { job.fields[j] = "id"; return true }
+            if "name first_name last_name company city country address product".split(" ").contains(field) {
+                job.unique.insert(col.clone())
+                return true
+            }
+        }
+    }
+    // Enumerate tuples like digits in a mixed-radix counter.
+    if job.count <= 1 { return true }
+    let stride = 1u64
+    let used: Set<str> = Set.new()
+    for col in cols {
+        if !job.refs.contains(col) || used.contains(col) { continue }
+        used.insert(col.clone())
+        if job.strides.contains(col) { return false }
+        job.strides.insert(col.clone(),stride)
+        stride *= job.refs.lookup(col) ?? 1u64
+        if stride >= job.count { return true }
+    }
+    false
+}
+
+fn plan(source: str, base: Options, mut jobs: Vec<Options>) -> str {
+    let tables: Vec<Table> = []
+    let error = read_tables(source,base,mut tables)
+    if !error.is_empty() { return error }
+    let done: Map<str,u64> = Map.new()
+    while jobs.len() < tables.len() {
+        let before = jobs.len()
+        for t in tables {
+            if done.contains(t.job.table) { continue }
+            let job = t.job.clone()
+            job.seed = mix(base.seed ^ jobs.len())
+            let ready = true
+            if job.names.is_empty() { return "Empty table: ${job.table}" }
+            for j in 0..job.names.len() {
+                let col = job.names[j].clone()
+                if t.parents.get_view(col) is .Some(parent) {
+                    if !done.contains(parent) { ready = false; break }
+                    let size = done.lookup(parent) ?? 0u64
+                    if size == 0 && job.count > 0 { return "Empty parent: $parent" }
+                    if job.fields[j] != "integer" { return "Expected integer foreign key: $col" }
+                    job.refs.insert(col.clone(),size)
+                    job.fields[j] = "link"
+                }
+            }
+            if !ready { continue }
+            for cols in t.indexes {
+                if !ensure_unique(mut job,cols) { return "Cannot guarantee unique index on ${job.table}: ${std.text.join(cols,",")}" }
+            }
+            done.insert(job.table.clone(),job.count)
+            jobs.push(job)
+        }
+        if jobs.len() == before { return "Cyclic foreign keys are unsupported" }
+    }
+    ""
+}

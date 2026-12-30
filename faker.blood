@@ -1,0 +1,89 @@
+namespace bloodfaker
+
+// SplitMix64 gives each row an independent, reproducible stream.
+@overflow(wrap)
+fn mix(x: u64) -> u64 {
+    let z = x + 0x9e3779b97f4a7c15u64
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31)
+}
+
+pub struct Dataset {
+    first: Vec<str>, last: Vec<str>, cities: Vec<str>, country: str,
+    brands: Vec<str>, sectors: Vec<str>, products: Vec<str>, colors: Vec<str>
+}
+
+pub fn dataset(bosnian: bool) -> Dataset {
+    let d = Dataset {
+        first: "Alex Olivia Noah Amelia Liam Maya Theo Sophia Ava Henry Leo Emma James Evelyn Jack Charlotte Sam Chloe Mia Ethan Lily Caleb Ella Grace Oliver Harper Isaac Daniel Aria Luke Nora Lucas Aaron Brooke Claire Julian Asher Ada Clara Bella Alice Mae Kai Parker Finn Mateo Zion Zoe Nicholas Iris Luca Luna Eden Anna Miles Abigail Madison Omar Owen Paige Xavier Milo Vera Jude".split(" "),
+        last: "Smith Lee Rivera Patel Nguyen Johnson Garcia Wilson Williams Brown Jones Zhang Kim Davis Young Miller Robinson Lopez Martin Taylor Moore Carter Thompson Baker Scott Nelson Wright Allen Walker Hall King O'Neil Hill Adams Green Clark Campbell Evans Roberts Hughes Price Cook Ross Ward Sanders Brooks Gray Bennett Cooper Murphy Fisher Wood Kelly Morgan Torres Morris Reed Collins Jenkins Bell Perry Cruz Long Hernandez".split(" "),
+        cities: "New York|Boston|Miami|Chicago|Dallas|Seattle|Austin|San Diego|Denver|Portland|San Francisco|Phoenix|Atlanta|Detroit|Minneapolis|Nashville".split("|"),
+        country: "United States",
+        brands: "Atlas Nova Luna Terra Aspen Delta Orion Zenith Summit Cedar Bluebird Aurora Pixel Ember Echo Vector".split(" "),
+        sectors: "Labs|Systems|Digital|Studio|Works|Foods|Supply|Motors|Energy|Design|Media|Group".split("|"),
+        products: "Backpack Mug Notebook Jacket Lamp Keyboard Speaker Watch Bottle Chair Desk Headphones".split(" "),
+        colors: "Blue Green Black White Red Silver Orange Gray".split(" ")
+    }
+    if bosnian {
+        d.first = "Amar Lejla Adnan Amina Emir Hana Tarik Ajla Mirza Emina Haris Selma Faruk Lamija Nedim Sara Marko Ana Ivan Ivana Luka Maja Nikola Milica Damir Jasmina Dino Alma Jasmin Ena Kenan Nejra Alen Anes Ajdin Almir Alisa Amila Anela Aida Belma Berina Dalila Dženan Dženana Eldar Elma Ema Enes Faris Fatima Ismail Lamia Mirsad Naida Nermin Nejla Sanjin Azra Zoran Jelena Tea Saša Damjan".split(" ")
+        d.last = "Hadžić Begić Kovačević Delić Hodžić Petrović Babić Softić Halilović Jurić Šarić Savić Ćosić Džafić Đurić Vuković Zukić Alić Imamović Marković Šehić Mujkić Hasić Matić Karić Lukić Osmanović Čengić Božić Radić Pavlović Bašić Abdić Adilović Agić Ahmetović Alagić Arnautović Avdić Baljić Bećirović Begović Bešić Brkić Bukvić Demirović Dizdarević Duraković Džeko Đokić Efendić Filipović Galić Grgić Hadžibegić Hajrić Husić Ibrahimović Jašarević Jovanović Kalinić Knežević Kostić Krstić".split(" ")
+        d.cities = "Sarajevo|Mostar|Zenica|Bihać|Tuzla|Banja Luka|Trebinje|Brčko|Travnik|Konjic|Visoko|Goražde|Cazin|Bijeljina|Doboj|Jajce".split("|")
+        d.country = "Bosnia and Herzegovina"
+        d.brands = "Bosna Drina Una Vrbas Neretva Adria Velež UnaSana Igman Krajina Vardar Miljacka Prenj Vlašić Sava Pliva".split(" ")
+        d.sectors = "Promet|Inženjering|Digital|Studio|Gradnja|Hrana|Trgovina|Transport|Energija|Dizajn|Media|Grupa".split("|")
+    }
+    d
+}
+
+fn pick(items: Vec<str>, n: u64) -> str { items[n % items.len()].clone() }
+
+pub fn value(d: Dataset, field: str, id: u64, seed: u64) -> str {
+    let n = mix(id ^ mix(seed))
+    match field {
+        "id" => "$id",
+        "first_name" => pick(d.first,n),
+        "last_name" => pick(d.last,n >> 8),
+        "name" => "${pick(d.first,n)} ${pick(d.last,n >> 8)}",
+        "city" => pick(d.cities,n >> 16),
+        "country" => d.country.clone(),
+        "email" => "user$id.${n % 1000000}@example.com",
+        "company" => "${pick(d.brands,n >> 24)} ${pick(d.sectors,n >> 32)}",
+        "username" => "user_${id}",
+        "url" => "https://example.com/users/$id",
+        "domain" => "site$id.example.org",
+        "slug" => "item-$id",
+        "address" => if d.country == "United States" { "${1+n%999} Maple Street" } else { "Ulica lipa ${1+n%999}" },
+        "date" => "${2000+n%25}-${two(1+(n>>12)%12)}-${two(1+(n>>24)%28)}",
+        "datetime" => "2025-${two(1+n%12)}-${two(1+(n>>8)%28)} ${two((n>>16)%24)}:${two((n>>24)%60)}:${two((n>>32)%60)}",
+        "boolean" => if n%2 == 0 { "true" } else { "false" },
+        "integer" => "${1+n%100}",
+        "decimal" => "${1+n%99}.${two((n>>16)%100)}",
+        "uuid" => uuid_text(n,id),
+        "age" => "${18 + (n >> 40) % 73}",
+        "product" => "${pick(d.colors,n)} ${pick(d.products,n >> 8)}",
+        "sku" => "SKU-$id",
+        "price_cents" => "${100 + (n >> 16) % 99900}",
+        _ => "",
+    }
+}
+
+fn two(n: u64) -> str {
+    if n < 10 { return "0$n" }
+    "$n"
+}
+
+fn uuid_text(n: u64, id: u64) -> str {
+    let hex = "0123456789abcdef"
+    let result = ""
+    let bits = n
+    for i in 0u64..32u64 {
+        if i == 8 || i == 12 || i == 16 || i == 20 { result.push("-") }
+        if i == 16 { bits = mix(n) }
+        if i == 20 { bits = id }
+        let digit = if i == 12 { 4u64 } else if i == 16 { 8 + bits%4 } else { bits%16 }
+        result.push(hex[digit..digit+1])
+        bits = bits >> 4
+    }
+    result
+}

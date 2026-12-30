@@ -1,0 +1,203 @@
+namespace bloodfaker
+
+const HELP: str = "BloodFaker 0.2.0\nUsage: bfake generate TABLE [options]\n       bfake schema db/schema.rb --rows N [--size TABLE:N] [--out seed.sql]\n  --count N          Rows (default 10)\n  --seed N           Deterministic seed (default 42)\n  --locale CODE      en_US (default), bs_BA\n  --format TYPE      json (default), jsonl, csv, sql\n  --out PATH         Replace file atomically (default stdout)\n  --threads N        Parallel chunks, 1-32 (default 4)\n  --fields LIST      Comma-separated [column:]provider pairs\nTables: users, customers, products, companies, or a custom name with --fields\nProviders: id, first_name, last_name, name, email, city, country, company,\n           age, product, sku, price_cents, username, domain, url, slug, address,\n           date, datetime, boolean, integer, decimal, uuid\n"
+
+struct Options {
+    table: str = "", format: str = "json", path: str = "", locale: str = "en_US",
+    count: u64 = 10, seed: u64 = 42, threads: u64 = 4,
+    strides: Map<str,u64> = Map.new(),
+    refs: Map<str,u64> = Map.new(), unique: Set<str> = Set.new(), sizes: Map<str,u64> = Map.new(),
+    names: Vec<str> = [], fields: Vec<str> = []
+}
+
+fn number(s: str) -> u64 {
+    try { std.num.parse_u64(s)? } catch {
+        std.Malformed { .. } => std.u64.MAX,
+        std.Overflow { .. } => std.u64.MAX,
+    }
+}
+
+fn identifier(s: str) -> bool {
+    if s.is_empty() { return false }
+    let i = 0u64
+    while i < s.len() {
+        let c = s.byte(i)
+        if !(c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57)) { return false }
+        i += 1
+    }
+    true
+}
+
+fn parse(args: Vec<str>, mut o: Options) -> str {
+    let schema = args[0] == "schema"
+    if schema { o.format = "sql" }
+    if args.len() < 2 || (!schema && (args[0] != "generate" || !identifier(args[1]))) { return "Expected generate TABLE. See --help." }
+    o.table = args[1].clone()
+    let spec = match o.table {
+        "users" => "id,first_name,last_name,email,city,country",
+        "customers" => "id,first_name,last_name,email,company,city,country",
+        "companies" => "id,company,city,country",
+        "products" => "id,sku,product,price_cents",
+        _ => "",
+    }
+    let i = 2u64
+    while i < args.len() {
+        let key = args[i].clone()
+        if i+1 >= args.len() || args[i+1].starts_with("--") { return "Missing value for $key" }
+        let v = args[i+1].clone()
+        if schema && (key == "--fields" || key == "--format") { return "Schema mode writes SQL with inferred fields" }
+        if key == "--size" && schema {
+            let pair = v.split(":")
+            if pair.len() != 2 || !identifier(pair[0]) || number(pair[1]) > 1000000000 { return "Expected TABLE:N" }
+            o.sizes.insert(pair[0].clone(), number(pair[1]))
+            i += 2
+            continue
+        }
+        match key {
+            "--format" => { o.format = v.clone() },
+            "--count" | "--rows" => { o.count = number(v) },
+            "--threads" => { o.threads = number(v) },
+            "--seed" => { o.seed = number(v) },
+            "--fields" => { spec = v.clone() },
+            "--locale" => { o.locale = v.clone() },
+            "--out" => { if v.is_empty() { return "Empty path" }; o.path = v.clone() },
+            _ => { return "Unknown option: $key" },
+        }
+        i += 2
+    }
+    if o.count > 1000000000 || o.seed == std.u64.MAX || o.threads < 1 || o.threads > 32 { return "Invalid count, seed or thread limit" }
+    if o.locale != "bs_BA" && o.locale != "en_US" { return "Unsupported locale" }
+    if !"json jsonl sql csv".split(" ").contains(o.format) { return "Unsupported format" }
+    if schema {
+        if !o.path.is_empty() && (!o.path.ends_with(".sql") || o.path == o.table) { return "Use a separate .sql output file" }
+        return ""
+    }
+    if spec.is_empty() { return "Supply --fields for a custom table" }
+    let known = providers()
+    for pair in spec.split(",") {
+        let p = pair.split(":")
+        if p.is_empty() || p.len() > 2 || !identifier(p[0]) || !known.contains(p[p.len()-1]) { return "Invalid field: $pair" }
+        for name in o.names {
+            if std.text.ascii_lower_str(name) == std.text.ascii_lower_str(p[0]) { return "Duplicate column: $pair" }
+        }
+        o.names.push(p[0].clone())
+        o.fields.push(p[p.len()-1].clone())
+    }
+    ""
+}
+
+fn header(o: Options) -> str {
+    if o.format == "csv" { let s = std.text.join(o.names,","); s.push( "\n"); return s }
+    if o.format == "json" { return "[" }
+    ""
+}
+
+fn chunk(o: Options, d: Dataset, start: u64) -> str {
+    let out = ""
+    let sql = o.format == "sql"
+    let json = o.format == "json" || o.format == "jsonl"
+    let prefix = "INSERT INTO \""; prefix.push(o.table); prefix.push("\" (\""); prefix.push(std.text.join(o.names,"\",\"")); prefix.push("\") VALUES (")
+    let id = start
+    while id <= o.count && id < start + 2048 {
+        if o.format == "json" && id > 1 { out.push(",\n") }
+        if json { out.push("{") }
+        if sql { out.push(prefix) }
+        let j = 0u64
+        for field in o.fields {
+            if j > 0 { out.push(",") }
+            if json { out.push("\""); out.push(o.names[j]); out.push("\":") }
+            let col = o.names[j]
+            let v = value(d,field,id,o.seed)
+            if field == "link" {
+                let size = o.refs.lookup(col) ?? 1u64
+                let offset = mix(o.seed ^ j) % size
+                let stride = o.strides.lookup(col) ?? 1u64
+                v = "${1 + ((id - 1) / stride + offset) % size}"
+            } else if field == "label" { v = "${col}_$id" }
+            else if field == "object" { v = "{}" }
+            else if o.unique.len() > 0 && o.unique.contains(col) { v.push("_$id") }
+            if field == "boolean" || field == "integer" || field == "decimal" || field == "link" || field == "age" || field == "id" || field == "price_cents" { out.push(v) }
+            else if sql { out.push("'"); out.push(v.replace("'","''")); out.push("'") }
+            else {
+                out.push("\"")
+                if json { out.push(v.replace("\\","\\\\").replace("\"","\\\"")) }
+                else { out.push(v.replace("\"","\"\"")) }
+                out.push("\"")
+            }
+            j += 1
+        }
+        if sql { out.push(");") }
+        if json { out.push("}") }
+        if o.format != "json" { out.push("\n") }
+        id += 1
+    }
+    out
+}
+
+fn batch(o: Options, d: Dataset, start: u64) -> str needs { std.tasks.Tasks } {
+    let starts: Vec<u64> = []
+    let i = start
+    while i <= o.count && starts.len() < o.threads { starts.push(i); i += 2048 }
+    if starts.len() == 1 { return chunk(o,d,start) }
+    let pieces = std.tasks.par_map(starts) { n => chunk(o,d,n) }
+    std.text.join(pieces,"")
+}
+
+fn run(jobs: Vec<Options>, o: Options) needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let d = dataset(o.locale == "bs_BA")
+    let end = if o.format == "json" { "]\n" } else { "" }
+    if o.path.is_empty() {
+        for job in jobs {
+            let i = 1u64
+            std.sys.Stdio.write_out(header(job))?
+            while i <= job.count {
+                std.sys.Stdio.write_out(batch(job,d,i))?
+                i += o.threads * 2048
+            }
+            std.sys.Stdio.write_out(end)?
+        }
+    } else {
+        let file = std.sys.AtomicFile.create(o.path,384)?
+        write_file(move file,jobs,d)?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.is_empty() || args[0] == "--help" { return try { std.sys.Stdio.write_out(HELP)?; 0 } catch { std.sys.IoError { .. } => 1 } }
+    if args[0] == "--version" { return try { std.sys.Stdio.write_out("0.2.0\n")?; 0 } catch { std.sys.IoError { .. } => 1 } }
+    let o = Options {}
+    let error = parse(args,mut o)
+    if !error.is_empty() { std.sys.Stdio.eprintln("bfake: $error"); return 2 }
+    let jobs: Vec<Options> = []
+    if args[0] == "schema" {
+        let source = try { std.sys.Fs.read_text(o.table)? } catch {
+            std.sys.IoError { .. } => { std.sys.Stdio.eprintln("Cannot read schema"); return 1 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("Expected UTF-8"); return 1 },
+        }
+        let problem = plan(source,o,mut jobs)
+        if !problem.is_empty() { std.sys.Stdio.eprintln("bfake: $problem"); return 2 }
+    } else { jobs.push(o.clone()) }
+    provide { std.tasks.PoolTasks } {
+        try { run(jobs,o)?; 0 } catch {
+            std.sys.IoError { path, .. } => { std.sys.Stdio.eprintln("bfake: I/O error at $path"); 1 },
+        }
+    }
+}
+
+fn write_file(move file: std.sys.AtomicFile, jobs: Vec<Options>, d: Dataset) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    try { fill_file(file,jobs,d)? } catch { std.sys.IoError { path, kind, .. } => { std.sys.AtomicFile.abort(move file); fail std.sys.IoError { path, kind } } }
+    std.sys.AtomicFile.commit(move file)?
+}
+
+fn fill_file(file: std.sys.AtomicFile, jobs: Vec<Options>, d: Dataset) needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    for o in jobs {
+        let i = 1u64
+        file.write_all(std.bytes.of_str(header(o)))?
+        while i <= o.count {
+            file.write_all(std.bytes.of_str(batch(o,d,i)))?
+            i += o.threads * 2048
+        }
+        if o.format == "json" { file.write_all(std.bytes.of_str("]\n"))? }
+    }
+}
