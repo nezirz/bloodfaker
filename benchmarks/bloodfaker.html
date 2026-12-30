@@ -1,0 +1,296 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BloodFaker | One million names, six ways to generate them</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:4vh 5vw 10vh;max-width:960px;color:#182731;background:#fcfaf6;font:19px/1.62 Georgia,serif}
+header,figcaption,summary{font:700 13px/1.6 system-ui;color:#a11b38;letter-spacing:.06em}
+header{border-bottom:2px solid;padding:12px 0}h1,h2{font:750 clamp(38px,6vw,68px)/1.04 system-ui;letter-spacing:-.05em}
+h2{font-size:30px;margin-top:1.8em}strong{color:#941535}pre,.scroll{overflow:auto}pre{padding:20px;background:#152933;color:#fdf9ef;font:14px/1.65 monospace;border-radius:8px}
+figure{margin:25px 0;background:#fff;padding:18px;border:1px solid #e1dfdb;border-radius:10px}
+figcaption{margin-bottom:20px}.line{display:grid;grid-template-columns:196px 1fr 90px;align-items:center;gap:10px;margin:12px 0}
+.line,table{font:14px/1.4 system-ui;font-variant-numeric:tabular-nums}.line div{background:#eeeae4}.line b{display:block;height:13px;background:#396b74}
+.line:nth-of-type(-n+2) b{background:#ba2847}.line strong{text-align:right}
+table{width:100%;border-collapse:collapse;white-space:nowrap}th,td{padding:10px 6px;border-bottom:1px solid #dcd8d1}
+summary{padding:10px 0;cursor:pointer}details{border-top:1px solid #dcd8d1}
+@media(max-width:620px){.line{grid-template-columns:1fr 90px}.line div{grid-column:1/3;grid-row:2}.line strong{grid-column:2;grid-row:1}body{font-size:17px}}
+@media print{body{padding:0;font-size:12pt}pre{white-space:pre-wrap;overflow-wrap:anywhere}figure,table{break-inside:avoid}h2{break-after:avoid}}
+</style><header>BLOODFAKER &nbsp; / &nbsp; PERFORMANCE NOTES &nbsp; 01</header><main><h1>One million names, six ways to generate them</h1>
+<p>We built BloodFaker to fill development databases. For a load test, we often care more about getting a million valid records quickly than we do about how often a particular surname occurs. How much time does that trade save?</p>
+<p>On our Apple M2 Max, BloodFaker with four workers took <strong>36.9 milliseconds</strong> to generate and serialize one million records. Python Faker took <strong>4.77 seconds</strong>. That gives us a 129.2× speedup for this command. The most useful comparison came from a smaller experiment where we made Python produce the exact same bytes.</p>
+<h2>What we timed</h2>
+<p>Each process wrote a million lines of compact UTF-8 JSON to the operating system's null device. Every line contained a sequential ID and two names. Here is the BloodFaker command.</p>
+<pre><code class="language-sh">./bfake generate users --count 1000000 --seed 42 --threads 4 \
+  --fields id,first_name,last_name --format jsonl &gt; /dev/null
+</code></pre>
+<p>The clock started before process launch and stopped at exit. That includes imports, initialization, sampling, serialization and output calls. Writing to a real drive or loading a database adds work that this test excludes.</p>
+<h2>Five runs per producer</h2>
+<figure><figcaption>Median elapsed time · shorter is faster</figcaption><div class="line"><span>BloodFaker · 4 workers</span><div><b style="width:0.774%"></b></div><strong>36.9 ms</strong></div><div class="line"><span>BloodFaker · 1 worker</span><div><b style="width:2.197%"></b></div><strong>104.8 ms</strong></div><div class="line"><span>Python · identical output</span><div><b style="width:13.508%"></b></div><strong>644.5 ms</strong></div><div class="line"><span>Faker.js</span><div><b style="width:23.967%"></b></div><strong>1,143.5 ms</strong></div><div class="line"><span>Mimesis</span><div><b style="width:55.938%"></b></div><strong>2,668.8 ms</strong></div><div class="line"><span>Python Faker</span><div><b style="width:100.000%"></b></div><strong>4,771.0 ms</strong></div></figure><div class="scroll"><table>
+<thead>
+<tr>
+<th style="text-align: left;">Producer</th>
+<th style="text-align: right;">Median</th>
+<th style="text-align: right;">Min – max</th>
+<th style="text-align: right;">Rows/s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: left;">BloodFaker · 4 workers</td>
+<td style="text-align: right;">36.9 ms</td>
+<td style="text-align: right;">36.2 – 41.1 ms</td>
+<td style="text-align: right;">27,088,128</td>
+</tr>
+<tr>
+<td style="text-align: left;">BloodFaker · 1 worker</td>
+<td style="text-align: right;">104.8 ms</td>
+<td style="text-align: right;">103.9 – 105.5 ms</td>
+<td style="text-align: right;">9,539,971</td>
+</tr>
+<tr>
+<td style="text-align: left;">Python · identical output</td>
+<td style="text-align: right;">644.5 ms</td>
+<td style="text-align: right;">636.2 – 653.9 ms</td>
+<td style="text-align: right;">1,551,658</td>
+</tr>
+<tr>
+<td style="text-align: left;">Faker.js</td>
+<td style="text-align: right;">1,143.5 ms</td>
+<td style="text-align: right;">1,139.0 – 1,170.8 ms</td>
+<td style="text-align: right;">874,537</td>
+</tr>
+<tr>
+<td style="text-align: left;">Mimesis</td>
+<td style="text-align: right;">2,668.8 ms</td>
+<td style="text-align: right;">2,635.3 – 2,695.8 ms</td>
+<td style="text-align: right;">374,702</td>
+</tr>
+<tr>
+<td style="text-align: left;">Python Faker</td>
+<td style="text-align: right;">4,771.0 ms</td>
+<td style="text-align: right;">4,747.0 – 4,895.7 ms</td>
+<td style="text-align: right;">209,599</td>
+</tr>
+</tbody>
+</table></div>
+<p>The four-worker run was 2.84× as fast as the one-worker run. Holding BloodFaker to one worker, the median time ratios were 45.5× against Python Faker, 25.5× against Mimesis and 10.9× against Faker.js. All three libraries used a single producer with their own English name providers and standard JSON encoders.</p>
+<h2>Where the big number comes from</h2>
+<p>BloodFaker draws from 64 first names and 64 surnames. That caps the output at 4,096 different name pairs, even when all one million IDs are unique. We counted 690 distinct first names and 1,000 distinct surnames in the Python Faker sample. If a test needs broad name coverage, these workloads are materially different.</p>
+<p>We wrote a second Python producer to control for those differences. It reads the same two lists, implements the same 64-bit mixing function and selects the same names for each ID. It even pre-escapes the names and uses a fixed string template to avoid a general JSON encoder in the loop.</p>
+<p>The Python control took <strong>644.5 ms</strong>. With identical output, BloodFaker was <strong>6.15× faster with one worker</strong> and <strong>17.46× faster with four</strong>. These are the ratios we would use to estimate the gain over this particular hand-written Python fixture generator. They include the cost of Python's integer operations and process startup. Other implementations can produce different results.</p>
+<h2>How we checked the output</h2>
+<p>We ran each producer again and parsed all six million JSON objects outside the timed tests. We checked the field order, each sequential ID and both nonempty name strings. The two BloodFaker configurations and the Python control produced identical SHA-256 digests across all 55,124,849 bytes.</p>
+<pre><code class="language-text">5c5e69b4a39d2b4ca5603d9dca98dbebca8059e0c6ea1d42250585a060ee525a
+</code></pre>
+<p>Stable results across worker counts come from deriving each row from the seed and its ID. Workers can generate independent chunks of 2,048 rows, and the writer emits chunks in order. Changing the scheduling leaves the fixture unchanged.</p>
+<h2>Which workload fits?</h2>
+<p>For repeatable volume tests with a narrow schema, we would use BloodFaker. For tests of name diversity, pick a provider with a larger vocabulary or bring a representative dataset. For Rails seeding, measure the import as well. Foreign keys, indexes and the database writer may dominate total runtime.</p>
+<h2>Reproduce the experiment</h2>
+<p>We ran one untimed 20,000-row process per producer, followed by five rounds in shuffled order with seed 42. Each measured run started a fresh process. Producers ran sequentially. We retained every sample and divided medians to compute speedups. This experiment covers one machine, one record shape and one dataset size.</p>
+<ul>
+<li>Apple M2 Max · macOS-27.2.1-arm64-arm-64bit-Mach-O</li>
+<li>BloodFaker 0.2.0 · blood 0.0.26 (#26b18274, store vintage #33f2e756) · release build</li>
+<li>Python 3.14.7 · Faker 40.83.0 · Mimesis 23.0.0</li>
+<li>Node.js v24.19.0 · @faker-js/faker 10.6.0</li>
+</ul>
+<p>Run these commands from a fresh copy of the package on macOS with Blood, Python and Node installed. The benchmark replaces the result files in that copy.</p>
+<pre><code class="language-sh">blood build --release -o bfake
+python3 -m venv .venv
+.venv/bin/python -m pip install -r benchmarks/requirements.txt
+npm ci --prefix benchmarks --ignore-scripts
+.venv/bin/python benchmark.py
+.venv/bin/python benchmarks/report.py
+</code></pre><h2>Evidence and source</h2><details><summary>results/runs.csv</summary><pre>round,position,producer,rows,seconds
+1,1,mimesis,1000000,2.668784125
+1,2,blood4,1000000,0.041080209
+1,3,faker,1000000,4.895679834
+1,4,node,1000000,1.153131
+1,5,blood1,1000000,0.103891125
+1,6,exact,1000000,0.644472084
+2,1,mimesis,1000000,2.635313791
+2,2,blood1,1000000,0.104822125
+2,3,faker,1000000,4.886403875
+2,4,node,1000000,1.139003542
+2,5,exact,1000000,0.653892292
+2,6,blood4,1000000,0.037469333
+3,1,mimesis,1000000,2.69031775
+3,2,blood4,1000000,0.036802167
+3,3,faker,1000000,4.77100475
+3,4,blood1,1000000,0.104437333
+3,5,node,1000000,1.143462583
+3,6,exact,1000000,0.636201709
+4,1,blood4,1000000,0.036916542
+4,2,faker,1000000,4.747023666
+4,3,mimesis,1000000,2.695750459
+4,4,node,1000000,1.170846833
+4,5,exact,1000000,0.637577416
+4,6,blood1,1000000,0.105180541
+5,1,blood4,1000000,0.036200292
+5,2,mimesis,1000000,2.642985958
+5,3,faker,1000000,4.762577666
+5,4,blood1,1000000,0.105541333
+5,5,exact,1000000,0.645173791
+5,6,node,1000000,1.142897167
+</pre></details><details><summary>results/validation.csv</summary><pre>producer,rows,bytes,first_names,last_names,sha256
+blood1,1000000,55124849,64,64,5c5e69b4a39d2b4ca5603d9dca98dbebca8059e0c6ea1d42250585a060ee525a
+blood4,1000000,55124849,64,64,5c5e69b4a39d2b4ca5603d9dca98dbebca8059e0c6ea1d42250585a060ee525a
+faker,1000000,56990466,690,1000,db9ae005a263a29e842fcc7ff482f04bd16b7de8b42691cc5060772400e5a95b
+mimesis,1000000,56904464,3323,1000,b3ebfef3f8c0a3ed6335c43984720524723b2be72e25ceddc05061eda6911f6f
+node,1000000,57732638,3186,45141,294b5ca175e9b1094e019c373008636415311d28af813b2e6a7af86f1c89b507
+exact,1000000,55124849,64,64,5c5e69b4a39d2b4ca5603d9dca98dbebca8059e0c6ea1d42250585a060ee525a
+</pre></details><details><summary>results/versions.json</summary><pre>{
+  &quot;platform&quot;: &quot;macOS-27.2.1-arm64-arm-64bit-Mach-O&quot;,
+  &quot;cpu&quot;: &quot;Apple M2 Max&quot;,
+  &quot;python&quot;: &quot;3.14.7&quot;,
+  &quot;node&quot;: &quot;v24.19.0&quot;,
+  &quot;blood&quot;: &quot;blood 0.0.26 (#26b18274, store vintage #33f2e756)&quot;,
+  &quot;bfake&quot;: &quot;0.2.0&quot;,
+  &quot;faker&quot;: &quot;40.83.0&quot;,
+  &quot;mimesis&quot;: &quot;23.0.0&quot;,
+  &quot;faker_js&quot;: &quot;10.6.0&quot;
+}
+</pre></details><details><summary>../benchmark.py</summary><pre>&quot;&quot;&quot;Run from the repository root. Results are replaced on each run.&quot;&quot;&quot;
+import csv
+import hashlib
+import importlib.metadata
+import json
+import platform
+import random
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+N = 1_000_000
+ROUNDS = 5
+out = Path(&quot;benchmarks/results&quot;)
+out.mkdir(exist_ok=True)
+commands = {
+    &quot;blood1&quot;: [&quot;./bfake&quot;, &quot;generate&quot;, &quot;users&quot;, &quot;--fields&quot;, &quot;id,first_name,last_name&quot;,
+               &quot;--format&quot;, &quot;jsonl&quot;, &quot;--seed&quot;, &quot;42&quot;, &quot;--threads&quot;, &quot;1&quot;, &quot;--count&quot;],
+    &quot;blood4&quot;: [&quot;./bfake&quot;, &quot;generate&quot;, &quot;users&quot;, &quot;--fields&quot;, &quot;id,first_name,last_name&quot;,
+               &quot;--format&quot;, &quot;jsonl&quot;, &quot;--seed&quot;, &quot;42&quot;, &quot;--threads&quot;, &quot;4&quot;, &quot;--count&quot;],
+    &quot;faker&quot;: [sys.executable, &quot;benchmarks/names.py&quot;, &quot;faker&quot;],
+    &quot;mimesis&quot;: [sys.executable, &quot;benchmarks/names.py&quot;, &quot;mimesis&quot;],
+    &quot;node&quot;: [&quot;node&quot;, &quot;benchmarks/names.mjs&quot;],
+    &quot;exact&quot;: [sys.executable, &quot;benchmarks/names.py&quot;, &quot;exact&quot;],
+}
+
+def version(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+meta = dict(platform=platform.platform(), cpu=version(&quot;sysctl&quot;,&quot;-n&quot;,&quot;machdep.cpu.brand_string&quot;),
+            python=platform.python_version(), node=version(&quot;node&quot;,&quot;--version&quot;),
+            blood=version(&quot;blood&quot;,&quot;--version&quot;), bfake=version(&quot;./bfake&quot;,&quot;--version&quot;),
+            faker=importlib.metadata.version(&quot;Faker&quot;), mimesis=importlib.metadata.version(&quot;mimesis&quot;),
+            faker_js=json.loads(Path(&quot;benchmarks/package.json&quot;).read_text())[&quot;dependencies&quot;][&quot;@faker-js/faker&quot;])
+(out/&quot;versions.json&quot;).write_text(json.dumps(meta, indent=2)+&quot;\n&quot;)
+rng = random.Random(42)
+times = {k: [] for k in commands}
+with (out/&quot;runs.csv&quot;).open(&quot;w&quot;, newline=&quot;&quot;) as log:
+    writer = csv.writer(log, lineterminator=&quot;\n&quot;)
+    writer.writerow([&quot;round&quot;,&quot;position&quot;,&quot;producer&quot;,&quot;rows&quot;,&quot;seconds&quot;])
+    for key, cmd in commands.items():
+        subprocess.run(cmd+[&quot;20000&quot;], stdout=subprocess.DEVNULL, check=True)
+    for r in range(1, ROUNDS+1):
+        order = list(commands)
+        rng.shuffle(order)
+        for position, key in enumerate(order, 1):
+            start = time.perf_counter_ns()
+            subprocess.run(commands[key]+[str(N)], stdout=subprocess.DEVNULL, check=True)
+            elapsed = (time.perf_counter_ns()-start)/1e9
+            times[key].append(elapsed)
+            writer.writerow([r,position,key,N,elapsed])
+            log.flush()
+        print(&quot;Finished round&quot;, r, flush=True)
+
+for key, samples in times.items():
+    print(key, min(samples), statistics.median(samples), max(samples), flush=True)
+
+# Validate an independent full run, outside the timed region.
+with (out/&quot;validation.csv&quot;).open(&quot;w&quot;, newline=&quot;&quot;) as log:
+    writer = csv.writer(log, lineterminator=&quot;\n&quot;)
+    writer.writerow([&quot;producer&quot;,&quot;rows&quot;,&quot;bytes&quot;,&quot;first_names&quot;,&quot;last_names&quot;,&quot;sha256&quot;])
+    hashes = {}
+    for key, cmd in commands.items():
+        digest = hashlib.sha256()
+        first, last = set(), set()
+        size = total = 0
+        with subprocess.Popen(cmd+[str(N)], stdout=subprocess.PIPE) as proc:
+            for total, line in enumerate(proc.stdout, 1):
+                obj = json.loads(line)
+                assert list(obj) == [&quot;id&quot;,&quot;first_name&quot;,&quot;last_name&quot;] and obj[&quot;id&quot;] == total
+                for field, names in ((&quot;first_name&quot;,first),(&quot;last_name&quot;,last)):
+                    assert isinstance(obj[field], str) and obj[field].strip()
+                    names.add(obj[field])
+                digest.update(line)
+                size += len(line)
+        assert proc.returncode == 0 and total == N
+        hashes[key] = digest.hexdigest()
+        writer.writerow([key,total,size,len(first),len(last),hashes[key]])
+        log.flush()
+    assert hashes[&quot;blood1&quot;] == hashes[&quot;blood4&quot;] == hashes[&quot;exact&quot;]
+</pre></details><details><summary>names.py</summary><pre>&quot;&quot;&quot;One producer per process. Keep benchmark orchestration outside this file.&quot;&quot;&quot;
+import json
+import sys
+
+mode, count = sys.argv[1], int(sys.argv[2])
+if mode == &quot;exact&quot;:
+    import re
+    from pathlib import Path
+    source = Path(&quot;faker.blood&quot;).read_text()
+    first, last = [re.search(rf&#x27;{key}: &quot;([^&quot;]+)&quot;&#x27;, source)[1].split()
+                   for key in (&quot;first&quot;, &quot;last&quot;)]
+    assert len(first) == len(last) == 64
+    # Pre-escape the small dictionaries once, then assemble the fixed schema.
+    first = [json.dumps(s) for s in first]
+    last = [json.dumps(s) for s in last]
+    mask = (1 &lt;&lt; 64) - 1
+
+    def mix(x):
+        z = (x + 0x9e3779b97f4a7c15) &amp; mask
+        z = ((z ^ (z &gt;&gt; 30)) * 0xbf58476d1ce4e5b9) &amp; mask
+        z = ((z ^ (z &gt;&gt; 27)) * 0x94d049bb133111eb) &amp; mask
+        return z ^ (z &gt;&gt; 31)
+
+    seed = mix(42)
+
+    def row(i):
+        n = mix(i ^ seed)
+        return f&#x27;{{&quot;id&quot;:{i},&quot;first_name&quot;:{first[n &amp; 63]},&quot;last_name&quot;:{last[(n &gt;&gt; 8) &amp; 63]}}}\n&#x27;
+else:
+    if mode == &quot;faker&quot;:
+        from faker import Faker
+        person = Faker(&quot;en_US&quot;)
+        person.seed_instance(42)
+    elif mode == &quot;mimesis&quot;:
+        from mimesis import Person
+        person = Person(&quot;en&quot;, seed=42)
+    else:
+        raise ValueError(mode)
+    encode = json.JSONEncoder(ensure_ascii=False, separators=(&quot;,&quot;, &quot;:&quot;)).encode
+
+    def row(i):
+        return encode({&quot;id&quot;: i, &quot;first_name&quot;: person.first_name(),
+                       &quot;last_name&quot;: person.last_name()}) + &quot;\n&quot;
+
+for start in range(1, count+1, 2048):
+    sys.stdout.write(&quot;&quot;.join(row(i) for i in range(start, min(start+2048, count+1))))
+</pre></details><details><summary>names.mjs</summary><pre>import { fakerEN_US as faker } from &quot;@faker-js/faker&quot;;
+import { writeSync } from &quot;node:fs&quot;;
+
+faker.seed(42);
+const count = Number(process.argv[2]);
+let batch = &quot;&quot;;
+function flush() {
+  const data = Buffer.from(batch);
+  let offset = 0;
+  while (offset &lt; data.length) offset += writeSync(1, data, offset);
+  batch = &quot;&quot;;
+}
+for (let id = 1; id &lt;= count; id++) {
+  batch += JSON.stringify({id, first_name: faker.person.firstName(), last_name: faker.person.lastName()}) + &quot;\n&quot;;
+  if (id % 2048 === 0) flush();
+}
+if (batch) flush();
+</pre></details></main></html>

@@ -3,3 +3,4 @@
 bfake
 install.log
 __pycache__/
+node_modules/

@@ -53,20 +53,12 @@ blood lint
 blood test
 blood build --release -o bfake
 python3 verify.py
-python3 -m venv .venv
-.venv/bin/python -m pip install Faker==40.83.0
-.venv/bin/python benchmark.py
 ```
 
-The CLI checks parse JSON, JSONL and CSV, execute SQL in SQLite, compare thread settings and exercise invalid arguments and file output.
+The CLI checks parse all four formats, exercise error handling and run the example schema in SQLite with foreign keys and unique indexes enabled.
 
-## Local measurements
+## Benchmark
 
-Apple M2 Max, macOS arm64, Blood 0.0.26 release, Python 3.14 with Faker 40.83.0. Each process emits compact en_US JSONL with id, first_name and last_name to /dev/null. Wall times include process startup and serialization.
+[Read the benchmark](benchmarks/bloodfaker.md) · [Offline article with raw data](benchmarks/bloodfaker.html) · [Timings](benchmarks/results/runs.csv) · [Validation](benchmarks/results/validation.csv)
 
-| Rows | BloodFaker 1 worker | BloodFaker 4 workers | Python Faker |
-|---:|---:|---:|---:|
-| 100,000 (median of 3) | 0.0137 s | 0.0072 s | 0.668 s |
-| 1,000,000 (single run) | 0.1076 s | 0.0368 s | 5.550 s |
-
-Python Faker uses a richer provider and weighting system. These measurements compare specific end-to-end workflows with different sampling models and concurrency. They cannot isolate language performance.
+On an Apple M2 Max, the median time for one million JSONL records with id, first_name and last_name was 36.9 ms with four workers and 104.8 ms with one. A specialized Python control produced byte-identical output in 644.5 ms. Python Faker, Mimesis and Faker.js use larger vocabularies. The article compares those workflows separately and includes reproduction commands. The timed runs sent output to the null device.
