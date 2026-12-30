@@ -62,3 +62,7 @@ The CLI checks parse all four formats, exercise error handling and run the examp
 [Read the benchmark](benchmarks/bloodfaker.md) · [Offline article with raw data](benchmarks/bloodfaker.html) · [Timings](benchmarks/results/runs.csv) · [Validation](benchmarks/results/validation.csv)
 
 On an Apple M2 Max, the median time for one million JSONL records with id, first_name and last_name was 36.9 ms with four workers and 104.8 ms with one. A specialized Python control produced byte-identical output in 644.5 ms. Python Faker, Mimesis and Faker.js use larger vocabularies. The article compares those workflows separately and includes reproduction commands. The timed runs sent output to the null device.
+
+## License
+
+This project is licensed under the [GNU General Public License, version 2](COPYING).
